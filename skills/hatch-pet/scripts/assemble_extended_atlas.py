@@ -9,6 +9,7 @@ import math
 import re
 import sys
 from pathlib import Path
+from typing import cast
 
 from PIL import Image
 
@@ -71,7 +72,7 @@ def edge_alpha_count(image: Image.Image, margin: int) -> int:
 def parse_hex_color(value: str) -> tuple[int, int, int]:
     if not re.fullmatch(r"#[0-9a-fA-F]{6}", value):
         raise SystemExit(f"invalid chroma key color: {value}; expected #RRGGBB")
-    return tuple(int(value[index : index + 2], 16) for index in (1, 3, 5))
+    return (int(value[1:3], 16), int(value[3:5], 16), int(value[5:7], 16))
 
 
 def color_distance(
@@ -90,9 +91,11 @@ def remove_chroma_background(
 ) -> Image.Image:
     rgba = image.convert("RGBA")
     pixels = rgba.load()
+    if pixels is None:
+        raise ValueError("failed to load RGBA pixels from image")
     for y in range(rgba.height):
         for x in range(rgba.width):
-            red, green, blue, alpha = pixels[x, y]
+            red, green, blue, _alpha = cast(tuple[int, int, int, int], pixels[x, y])
             if color_distance(red, green, blue, chroma_key) <= threshold:
                 pixels[x, y] = (0, 0, 0, 0)
     return rgba
@@ -123,12 +126,13 @@ def remove_small_detached_components(image: Image.Image) -> Image.Image:
     rgba = image.convert("RGBA")
     alpha = rgba.getchannel("A")
     width, height = rgba.size
+    alpha_data = alpha.tobytes()
     visited: set[tuple[int, int]] = set()
     components: list[list[tuple[int, int]]] = []
 
     for y in range(height):
         for x in range(width):
-            if (x, y) in visited or alpha.getpixel((x, y)) <= 16:
+            if (x, y) in visited or alpha_data[y * width + x] <= 16:
                 continue
 
             component: list[tuple[int, int]] = []
@@ -149,7 +153,7 @@ def remove_small_detached_components(image: Image.Image) -> Image.Image:
                         or next_y < 0
                         or next_y >= height
                         or (next_x, next_y) in visited
-                        or alpha.getpixel((next_x, next_y)) <= 16
+                        or alpha_data[next_y * width + next_x] <= 16
                     ):
                         continue
                     visited.add((next_x, next_y))
@@ -161,6 +165,8 @@ def remove_small_detached_components(image: Image.Image) -> Image.Image:
 
     largest = max(len(component) for component in components)
     pixels = rgba.load()
+    if pixels is None:
+        raise ValueError("failed to load RGBA pixels from image")
     for component in components:
         if len(component) == largest or len(component) >= MIN_DETACHED_COMPONENT_PIXELS:
             continue
@@ -172,7 +178,13 @@ def remove_small_detached_components(image: Image.Image) -> Image.Image:
 def opaque_points(image: Image.Image) -> list[tuple[int, int]]:
     alpha = image.getchannel("A")
     width, height = image.size
-    return [(x, y) for y in range(height) for x in range(width) if alpha.getpixel((x, y)) > 16]
+    alpha_data = alpha.tobytes()
+    return [
+        (x, y)
+        for y in range(height)
+        for x in range(width)
+        if alpha_data[y * width + x] > 16
+    ]
 
 
 def lower_band_points(
@@ -211,7 +223,7 @@ def normalize_cell_to_geometry(
     if source_geometry is None or source_geometry.height <= 0:
         return cell
 
-    left, top, right, bottom = bbox
+    left = bbox[0]
     crop = cell.crop(bbox)
     scaled_width = max(1, round(crop.width * scale))
     scaled_height = max(1, round(crop.height * scale))
@@ -249,7 +261,10 @@ def normalization_scale(cells: list[Image.Image], target: CellGeometry) -> float
 
     visible_geometries = [geometry for geometry in geometries if geometry is not None]
     max_height = max(geometry.height for geometry in visible_geometries)
-    max_width = max(cell.getbbox()[2] - cell.getbbox()[0] for cell in cells)
+    bounds = [cell.getbbox() for cell in cells]
+    if any(bbox is None for bbox in bounds):
+        raise SystemExit("look direction cells must contain visible pixels")
+    max_width = max(bbox[2] - bbox[0] for bbox in bounds if bbox is not None)
     scale_limits = [
         target.height / max_height,
         (CELL_WIDTH - 10) / max_width,
@@ -257,17 +272,19 @@ def normalization_scale(cells: list[Image.Image], target: CellGeometry) -> float
         1.0,
     ]
     margin = 5
-    for cell, geometry in zip(cells, geometries):
-        if geometry is None:
+    for bbox, geometry in zip(bounds, geometries):
+        if geometry is None or bbox is None:
             continue
-        left, _, right, _ = cell.getbbox()
+        left, _, right, _ = bbox
         local_lower_center_x = geometry.lower_center_x - left
         left_extent = local_lower_center_x
         right_extent = right - left - local_lower_center_x
         if left_extent > 0:
             scale_limits.append((target.lower_center_x - margin) / left_extent)
         if right_extent > 0:
-            scale_limits.append((CELL_WIDTH - margin - target.lower_center_x) / right_extent)
+            scale_limits.append(
+                (CELL_WIDTH - margin - target.lower_center_x) / right_extent
+            )
         scale_limits.append((target.bottom - margin) / geometry.height)
     return min(scale_limits)
 
@@ -341,7 +358,9 @@ def normalized_label(value: str) -> str:
 def labels_for_path(path: Path) -> list[str]:
     normalized_stem = normalized_label(path.stem)
     exact_matches = [
-        label for label in LOOK_DIRECTION_LABELS if normalized_label(label) == normalized_stem
+        label
+        for label in LOOK_DIRECTION_LABELS
+        if normalized_label(label) == normalized_stem
     ]
     if exact_matches:
         return exact_matches
@@ -576,8 +595,12 @@ def main() -> None:
     )
     if args.registered_row_9:
         if not args.look_row_10 or not args.row_9_registration:
-            raise SystemExit("--registered-row-9 requires --look-row-10 and --row-9-registration")
-        row_9_cells = load_registered_row(Path(args.registered_row_9).expanduser().resolve())
+            raise SystemExit(
+                "--registered-row-9 requires --look-row-10 and --row-9-registration"
+            )
+        row_9_cells = load_registered_row(
+            Path(args.registered_row_9).expanduser().resolve()
+        )
         row_10_cells = extract_row_strip_cells(
             Path(args.look_row_10).expanduser().resolve(),
             chroma_key,
@@ -586,7 +609,9 @@ def main() -> None:
         row_10_cells = normalize_cells_to_reference(
             row_10_cells,
             neutral,
-            load_registration_scale(Path(args.row_9_registration).expanduser().resolve()),
+            load_registration_scale(
+                Path(args.row_9_registration).expanduser().resolve()
+            ),
         )
         validate_normalized_look_cells(
             row_10_cells,
@@ -611,13 +636,17 @@ def main() -> None:
 
     if not args.look_cells_dir and not args.look_row_10:
         if not args.registered_row_output:
-            raise SystemExit("--look-row-9 without --look-row-10 requires --registered-row-output")
+            raise SystemExit(
+                "--look-row-9 without --look-row-10 requires --registered-row-output"
+            )
         save_registered_row(
             cells,
             Path(args.registered_row_output).expanduser().resolve(),
         )
         if not args.registration_manifest_output:
-            raise SystemExit("--registered-row-output requires --registration-manifest-output")
+            raise SystemExit(
+                "--registered-row-output requires --registration-manifest-output"
+            )
         write_registration_manifest(
             Path(args.registration_manifest_output).expanduser().resolve(),
             scale,
@@ -639,13 +668,16 @@ def main() -> None:
     if args.webp_output:
         webp_output = Path(args.webp_output).expanduser().resolve()
         webp_output.parent.mkdir(parents=True, exist_ok=True)
-        atlas.save(webp_output, format="WEBP", lossless=True, quality=100, method=6, exact=True)
+        atlas.save(
+            webp_output, format="WEBP", lossless=True, quality=100, method=6, exact=True
+        )
         print(f"wrote {webp_output}")
 
     if args.manifest_output:
         manifest_output = Path(args.manifest_output).expanduser().resolve()
         write_manifest(
-            manifest_output, Path(args.webp_output or args.output).expanduser().resolve()
+            manifest_output,
+            Path(args.webp_output or args.output).expanduser().resolve(),
         )
         print(f"wrote {manifest_output}")
 

@@ -6,11 +6,12 @@ from __future__ import annotations
 import argparse
 import json
 from pathlib import Path
+from typing import Any
 
 ALLOWED_DIRECTIONS = {"screen-left", "screen-right", "up", "down", "ambiguous"}
 
 
-def load_json(path: str) -> dict[str, object]:
+def load_json(path: str) -> dict[str, Any]:
     return json.loads(Path(path).expanduser().resolve().read_text(encoding="utf-8"))
 
 
@@ -48,7 +49,9 @@ def main() -> None:
                 expected[slot].get("expected_horizontal"),
             )
             if observed not in ALLOWED_DIRECTIONS:
-                errors.append(f"{pair_id} {slot} has invalid classification: {observed!r}")
+                errors.append(
+                    f"{pair_id} {slot} has invalid classification: {observed!r}"
+                )
             elif observed == "ambiguous":
                 message = f"{pair_id} {slot} {axis} axis is ambiguous"
                 warnings.append(message)

@@ -8,8 +8,17 @@ import json
 import math
 import re
 from pathlib import Path
+from typing import TypedDict, cast
 
 from PIL import Image
+
+
+class Component(TypedDict):
+    pixels: list[int]
+    area: int
+    bbox: tuple[int, int, int, int]
+    center_x: float
+
 
 CELL_WIDTH = 192
 CELL_HEIGHT = 208
@@ -39,7 +48,7 @@ def parse_states(raw: str) -> list[str]:
 def parse_hex_color(value: str) -> tuple[int, int, int]:
     if not re.fullmatch(r"#[0-9a-fA-F]{6}", value):
         raise SystemExit(f"invalid chroma key color: {value}; expected #RRGGBB")
-    return tuple(int(value[index : index + 2], 16) for index in (1, 3, 5))  # ty: ignore[invalid-return-type]
+    return (int(value[1:3], 16), int(value[3:5], 16), int(value[5:7], 16))
 
 
 def load_chroma_key(decoded_dir: Path, override: str | None) -> tuple[int, int, int]:
@@ -74,7 +83,7 @@ def remove_chroma_background(
         raise ValueError("failed to load RGBA pixels from image")
     for y in range(rgba.height):
         for x in range(rgba.width):
-            red, green, blue, _ = pixels[x, y]  # ty: ignore[not-iterable]
+            red, green, blue, _ = cast(tuple[int, int, int, int], pixels[x, y])
             if color_distance(red, green, blue, chroma_key) <= threshold:
                 pixels[x, y] = (0, 0, 0, 0)
     return rgba
@@ -124,12 +133,12 @@ def fit_viewport_to_cell(image: Image.Image) -> Image.Image:
     return target
 
 
-def connected_components(image: Image.Image) -> list[dict[str, object]]:
+def connected_components(image: Image.Image) -> list[Component]:
     alpha = image.getchannel("A")
     width, height = image.size
     data = alpha.tobytes()
     visited = bytearray(width * height)
-    components: list[dict[str, object]] = []
+    components: list[Component] = []
 
     for start, alpha_value in enumerate(data):
         if alpha_value <= 16 or visited[start]:
@@ -188,7 +197,7 @@ def connected_components(image: Image.Image) -> list[dict[str, object]]:
 
 def component_group_image(
     source: Image.Image,
-    components: list[dict[str, object]],
+    components: list[Component],
     padding: int = 4,
 ) -> Image.Image:
     width, height = source.size
@@ -200,6 +209,8 @@ def component_group_image(
     output = Image.new("RGBA", (max_x - min_x, max_y - min_y), (0, 0, 0, 0))
     source_pixels = source.load()
     output_pixels = output.load()
+    if source_pixels is None or output_pixels is None:
+        raise ValueError("failed to load image pixels")
     for component in components:
         for pixel_index in component["pixels"]:
             x = pixel_index % width
@@ -211,7 +222,7 @@ def component_group_image(
 def component_frame_groups(
     strip: Image.Image,
     frame_count: int,
-) -> list[list[dict[str, object]]] | None:
+) -> list[list[Component]] | None:
     components = connected_components(strip)
     if not components:
         return None
@@ -235,7 +246,7 @@ def component_frame_groups(
         key=lambda component: component["center_x"],
     )
     seed_ids = {id(seed) for seed in seeds}
-    groups: list[list[dict[str, object]]] = [[seed] for seed in seeds]
+    groups: list[list[Component]] = [[seed] for seed in seeds]
     noise_threshold = max(12, largest_area * 0.002)
 
     for component in components:
@@ -259,7 +270,7 @@ def extract_component_frames(
     return [fit_to_cell(component_group_image(strip, group)) for group in groups]
 
 
-def component_bounds(components: list[dict[str, object]]) -> tuple[int, int, int, int]:
+def component_bounds(components: list[Component]) -> tuple[int, int, int, int]:
     return (
         min(component["bbox"][0] for component in components),
         min(component["bbox"][1] for component in components),

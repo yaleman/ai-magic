@@ -7,6 +7,7 @@ import argparse
 import json
 import statistics
 from pathlib import Path
+from typing import TypedDict
 
 from PIL import Image, ImageChops
 
@@ -36,10 +37,12 @@ LOOK_DIRECTION_LABELS = [
 
 
 def nontransparent_pixels(image: Image.Image) -> int:
-    return sum(1 for alpha in image.getchannel("A").getdata() if alpha > 16)
+    return sum(1 for alpha in image.getchannel("A").tobytes() if alpha > 16)
 
 
-def center_for_bbox(bbox: tuple[int, int, int, int] | None) -> tuple[float, float] | None:
+def center_for_bbox(
+    bbox: tuple[int, int, int, int] | None,
+) -> tuple[float, float] | None:
     if bbox is None:
         return None
     left, top, right, bottom = bbox
@@ -60,8 +63,11 @@ def cell_from_atlas(atlas: Image.Image, index: int) -> Image.Image:
 
 
 def transparent_hole_rows(image: Image.Image) -> list[dict[str, int]]:
-    alpha = list(image.getchannel("A").getdata())
-    rows = [alpha[index * CELL_WIDTH : (index + 1) * CELL_WIDTH] for index in range(CELL_HEIGHT)]
+    alpha = list(image.getchannel("A").tobytes())
+    rows = [
+        alpha[index * CELL_WIDTH : (index + 1) * CELL_WIDTH]
+        for index in range(CELL_HEIGHT)
+    ]
     holes = []
     for y in range(1, CELL_HEIGHT - 1):
         prev_xs = [x for x, value in enumerate(rows[y - 1]) if value > 16]
@@ -85,7 +91,29 @@ def transparent_hole_rows(image: Image.Image) -> list[dict[str, int]]:
     return holes
 
 
-def pair_metric(first: Image.Image, second: Image.Image) -> dict[str, float | int | None]:
+class PairMetric(TypedDict):
+    firstPixels: int
+    secondPixels: int
+    diffPixels: int
+    centerDelta: float | None
+    areaRatio: float | None
+
+
+DirectionPair = TypedDict(
+    "DirectionPair",
+    {
+        "from": str,
+        "to": str,
+        "firstPixels": int,
+        "secondPixels": int,
+        "diffPixels": int,
+        "centerDelta": float | None,
+        "areaRatio": float | None,
+    },
+)
+
+
+def pair_metric(first: Image.Image, second: Image.Image) -> PairMetric:
     first_bbox = first.getbbox()
     second_bbox = second.getbbox()
     first_center = center_for_bbox(first_bbox)
@@ -99,7 +127,8 @@ def pair_metric(first: Image.Image, second: Image.Image) -> dict[str, float | in
         center_delta = None
     else:
         center_delta = (
-            (first_center[0] - second_center[0]) ** 2 + (first_center[1] - second_center[1]) ** 2
+            (first_center[0] - second_center[0]) ** 2
+            + (first_center[1] - second_center[1]) ** 2
         ) ** 0.5
 
     if first_pixels == 0 or second_pixels == 0:
@@ -134,10 +163,14 @@ def main() -> None:
     with Image.open(Path(args.atlas).expanduser().resolve()) as opened:
         atlas = opened.convert("RGBA")
     if atlas.size != (COLUMNS * CELL_WIDTH, ROWS * CELL_HEIGHT):
-        raise SystemExit(f"extended atlas must be 1536x2288; got {atlas.width}x{atlas.height}")
+        raise SystemExit(
+            f"extended atlas must be 1536x2288; got {atlas.width}x{atlas.height}"
+        )
 
-    cells = [cell_from_atlas(atlas, index) for index in range(len(LOOK_DIRECTION_LABELS))]
-    pairs = []
+    cells = [
+        cell_from_atlas(atlas, index) for index in range(len(LOOK_DIRECTION_LABELS))
+    ]
+    pairs: list[DirectionPair] = []
     for index, label in enumerate(LOOK_DIRECTION_LABELS):
         next_index = (index + 1) % len(LOOK_DIRECTION_LABELS)
         next_label = LOOK_DIRECTION_LABELS[next_index]
@@ -159,7 +192,9 @@ def main() -> None:
             alpha_holes.append({"direction": label, "holes": holes})
             preview = ", ".join(f"y={hole['row']}" for hole in holes[:4])
             suffix = "" if len(holes) <= 4 else f", +{len(holes) - 4} more"
-            warnings.append(f"{label} has transparent interior hole rows ({preview}{suffix})")
+            warnings.append(
+                f"{label} has transparent interior hole rows ({preview}{suffix})"
+            )
 
     for index, pair in enumerate(pairs):
         diff_pixels = float(pair["diffPixels"])
@@ -179,7 +214,9 @@ def main() -> None:
         if isinstance(center_delta, float) and center_delta > args.center_delta_warning:
             warnings.append(f"{pair_label} center shift is high ({center_delta:.1f}px)")
         if isinstance(area_ratio, float) and area_ratio > args.area_ratio_warning:
-            warnings.append(f"{pair_label} sprite area ratio is high ({area_ratio:.2f})")
+            warnings.append(
+                f"{pair_label} sprite area ratio is high ({area_ratio:.2f})"
+            )
 
     result = {
         "ok": True,
