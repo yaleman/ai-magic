@@ -160,6 +160,31 @@ def test_personal_plugin_merge_preserves_other_plugin_fields():
     assert result["plugins"]["browser@openai-bundled"]["enabled"] is True
 
 
+@pytest.mark.parametrize(
+    "current",
+    [
+        "plugins = {} # retain layout\n",
+        'plugins = {"other@personal" = {enabled = true}} # retain layout\n',
+        'plugins = {"example@personal" = {local = "retain"}} # retain layout\n',
+    ],
+)
+def test_add_plugin_to_inline_table(current):
+    policy = Policy.parse('schema_version=1\nplugins=["example@personal"]')
+    shared = 'schema_version=1\n[plugin_enabled]\n"example@personal"=false\n'
+    expected = tomllib.loads(current)
+    expected["plugins"].setdefault("example@personal", {})["enabled"] = False
+
+    plan = plan_merge(current, shared, None, policy, {})
+
+    assert not plan.conflicts
+    assert tomllib.loads(plan.candidate) == expected
+    assert "# retain layout" in plan.candidate
+    assert (
+        plan_merge(plan.candidate, shared, shared, policy, {}).candidate
+        == plan.candidate
+    )
+
+
 @pytest.fixture
 def skill_policy():
     return Policy.parse(
@@ -203,6 +228,42 @@ def test_skill_path_mapping_and_independent_host_roots(tmp_path, skill_policy):
     assert tomllib.loads(plan.candidate)["skills"]["config"] == [
         {"path": str(dp), "enabled": False}
     ]
+
+
+@pytest.mark.parametrize(
+    "current",
+    [
+        "[skills]\nconfig = [] # retain layout\n",
+        '[skills]\nconfig = [{name = "unowned", enabled = false}] # retain layout\n',
+        "skills = {} # retain layout\n",
+        'skills = {local = "retain", config = []} # retain layout\n',
+        'skills = {config = [{name = "unowned", enabled = false}]} # retain layout\n',
+        '[[skills.config]] # retain layout\nname = "unowned"\nenabled = false\n',
+    ],
+)
+def test_add_skill_preserves_destination_container(tmp_path, skill_policy, current):
+    installed = install_fixture(tmp_path)
+    mappings = {"CODEX_HOME": tmp_path}
+    shared = skill_preferences()
+    expected = tomllib.loads(current)
+    expected["skills"].setdefault("config", []).append(
+        {"path": str(installed), "enabled": False}
+    )
+    target = tmp_path / "config.toml"
+    target.write_text(current)
+
+    plan = plan_merge(
+        current, shared, None, skill_policy, mappings, str(target.absolute())
+    )
+
+    assert not plan.conflicts
+    assert tomllib.loads(plan.candidate) == expected
+    assert "# retain layout" in plan.candidate
+    apply_plan(target, plan, plan.digest)
+    assert tomllib.loads(target.read_text()) == expected
+    again = plan_merge(plan.candidate, shared, shared, skill_policy, mappings)
+    assert again.candidate == plan.candidate
+    assert all(change.status is Status.SAME for change in again.changes)
 
 
 def test_path_drift_and_duplicates_are_not_silently_selected(tmp_path, skill_policy):
