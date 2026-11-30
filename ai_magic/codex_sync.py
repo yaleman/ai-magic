@@ -17,6 +17,7 @@ from pathlib import Path, PurePosixPath
 from typing import Any, NoReturn
 
 import tomlkit
+from tomlkit.items import Array, InlineTable
 
 
 class ErrorKind(Enum):
@@ -186,7 +187,11 @@ def nested_set(data: Any, parts: tuple[str, ...], value: Any) -> None:
     node = data
     for part in parts[:-1]:
         if part not in node:
-            node[part] = tomlkit.table()
+            node[part] = (
+                tomlkit.inline_table()
+                if isinstance(node, InlineTable)
+                else tomlkit.table()
+            )
         if not isinstance(node[part], dict):
             fail("Owned key has an incompatible destination parent")
         node = node[part]
@@ -261,16 +266,28 @@ class Selector:
         else:
             if "skills" not in config:
                 config["skills"] = tomlkit.table()
-            if "config" not in config["skills"]:
-                config["skills"]["config"] = tomlkit.aot()
+            skills = config["skills"]
+            if not isinstance(skills, dict):
+                fail("Owned skill has an incompatible destination parent")
+            if "config" not in skills:
+                skills["config"] = (
+                    tomlkit.array()
+                    if isinstance(skills, InlineTable)
+                    else tomlkit.aot()
+                )
+            entries = skills["config"]
             entry = selected_skill(config, self.key)
             if entry is ABSENT:
                 # Add path first so subsequent selectors identify this entry.
                 if self.kind is not Kind.SKILL_PATH:
                     fail("Skill path must be established before enablement")
-                entry = tomlkit.table()
+                entry = (
+                    tomlkit.inline_table()
+                    if isinstance(entries, Array)
+                    else tomlkit.table()
+                )
                 entry["path"] = value
-                config["skills"]["config"].append(entry)
+                entries.append(entry)
                 return
             entry["enabled" if self.kind is Kind.SKILL_FLAG else "path"] = value
 
