@@ -400,7 +400,7 @@ def create_layout_guides(run_dir: Path) -> list[dict[str, object]]:
 def parse_hex_color(value: str) -> tuple[int, int, int]:
     if not re.fullmatch(r"#[0-9a-fA-F]{6}", value):
         raise SystemExit(f"invalid chroma key color: {value}; expected #RRGGBB")
-    return tuple(int(value[index : index + 2], 16) for index in (1, 3, 5))
+    return (int(value[1:3], 16), int(value[3:5], 16), int(value[5:7], 16))
 
 
 def rgb_to_hex(rgb: tuple[int, int, int]) -> str:
@@ -425,7 +425,9 @@ def sampled_reference_pixels(paths: list[Path]) -> list[tuple[int, int, int]]:
                 pixels.append((red, green, blue))
 
     non_background = [
-        pixel for pixel in pixels if not (pixel[0] > 244 and pixel[1] > 244 and pixel[2] > 244)
+        pixel
+        for pixel in pixels
+        if not (pixel[0] > 244 and pixel[1] > 244 and pixel[2] > 244)
     ]
     return non_background or pixels
 
@@ -476,7 +478,9 @@ def resolved_style_contract(style_preset: str, raw_style_notes: str) -> str:
     style_preset = style_preset.strip().lower()
     if style_preset not in STYLE_PRESETS:
         allowed = ", ".join(sorted(STYLE_PRESETS))
-        raise SystemExit(f"invalid style preset: {style_preset}; expected one of: {allowed}")
+        raise SystemExit(
+            f"invalid style preset: {style_preset}; expected one of: {allowed}"
+        )
     raw_style_notes = raw_style_notes.strip()
     preset_contract = STYLE_PRESETS[style_preset]
     if not raw_style_notes:
@@ -524,7 +528,9 @@ Style: {style_contract}
 Place a single centered pose on a perfectly flat pure {chroma_name} {chroma_key} chroma-key background. Keep the full pet visible, compact, readable at 192x208, and easy to animate. Preserve approved reference identity cues. No scenery, text, borders, checkerboard transparency, shadows, glows, detached effects, or extra props. Keep {chroma_key} and close colors out of the pet, props, highlights, and effects."""
 
 
-def row_prompt(args: argparse.Namespace, state: str, row: int, frames: int, purpose: str) -> str:
+def row_prompt(
+    args: argparse.Namespace, state: str, row: int, frames: int, purpose: str
+) -> str:
     pet_notes = args.pet_notes or "the same pet from the approved base reference"
     style_contract = resolved_style_contract(args.style_preset, args.style_notes)
     chroma_key = args.chroma_key["hex"]
@@ -800,7 +806,9 @@ def make_jobs(
                 "fallback_generation_skill": "$imagegen",
             }
         elif state not in NON_DERIVABLE_STATES:
-            derivation_policy["reason"] = "no deterministic derivation is configured for this state"
+            derivation_policy["reason"] = (
+                "no deterministic derivation is configured for this state"
+            )
         jobs.append(
             {
                 "id": state,
@@ -859,7 +867,8 @@ def make_jobs(
             ],
             "output_path": "decoded/look-cardinals.png",
             "extracted_output_paths": [
-                f"decoded/look-anchors/{label}.png" for label, _direction in LOOK_CARDINALS
+                f"decoded/look-anchors/{label}.png"
+                for label, _direction in LOOK_CARDINALS
             ],
             "approved_strip_path": "decoded/look-anchors-approved.png",
             "depends_on": standard_job_ids,
@@ -878,7 +887,9 @@ def make_jobs(
         }
     )
     for state, row, directions, _purpose in LOOK_ROWS:
-        depends_on = ["look-cardinals"] if row == 9 else ["look-cardinals", "look-row-9"]
+        depends_on = (
+            ["look-cardinals"] if row == 9 else ["look-cardinals", "look-row-9"]
+        )
         continuity_inputs = (
             []
             if row == 9
@@ -994,7 +1005,9 @@ def main() -> None:
     parser.add_argument("--force", action="store_true")
     args = parser.parse_args()
 
-    raw_reference_paths = [Path(raw_path).expanduser().resolve() for raw_path in args.reference]
+    raw_reference_paths = [
+        Path(raw_path).expanduser().resolve() for raw_path in args.reference
+    ]
     raw_brand_discovery_path = (
         Path(args.brand_discovery_file).expanduser().resolve()
         if args.brand_discovery_file.strip()
@@ -1010,7 +1023,9 @@ def main() -> None:
     args.style_contract = resolved_style_contract(args.style_preset, args.style_notes)
     args.brand_name = compact(args.brand_name)
     args.brand_brief = compact(args.brand_brief)
-    args.brand_source = [compact(source) for source in args.brand_source if compact(source)]
+    args.brand_source = [
+        compact(source) for source in args.brand_source if compact(source)
+    ]
     if not args.pet_id:
         raise SystemExit("pet id must contain at least one letter or digit")
 
@@ -1020,7 +1035,9 @@ def main() -> None:
         else default_output_dir(args.pet_id).resolve()
     )
     if run_dir.exists() and any(run_dir.iterdir()) and not args.force:
-        raise SystemExit(f"{run_dir} already exists and is not empty; pass --force to reuse it")
+        raise SystemExit(
+            f"{run_dir} already exists and is not empty; pass --force to reuse it"
+        )
     run_dir.mkdir(parents=True, exist_ok=True)
 
     ref_dir = run_dir / "references"
@@ -1056,7 +1073,9 @@ def main() -> None:
     brand_discovery_path = ""
     if raw_brand_discovery_path is not None:
         if not raw_brand_discovery_path.is_file():
-            raise SystemExit(f"brand discovery file not found: {raw_brand_discovery_path}")
+            raise SystemExit(
+                f"brand discovery file not found: {raw_brand_discovery_path}"
+            )
         copied_discovery = run_dir / BRAND_DISCOVERY_PATH
         shutil.copy2(raw_brand_discovery_path, copied_discovery)
         brand_discovery_path = rel(copied_discovery, run_dir)
@@ -1086,7 +1105,8 @@ def main() -> None:
             for state, row, directions, purpose in LOOK_ROWS
         ],
         "layout_guides": [
-            {**guide, "path": rel(Path(str(guide["path"])), run_dir)} for guide in layout_guides
+            {**guide, "path": rel(Path(str(guide["path"])), run_dir)}
+            for guide in layout_guides
         ],
         "references": copied_refs,
         "chroma_key": args.chroma_key,
@@ -1138,7 +1158,9 @@ def main() -> None:
         "primary_generation_skill": "$imagegen",
         "jobs": make_jobs(run_dir, copied_refs),
     }
-    (run_dir / "imagegen-jobs.json").write_text(json.dumps(jobs, indent=2) + "\n", encoding="utf-8")
+    (run_dir / "imagegen-jobs.json").write_text(
+        json.dumps(jobs, indent=2) + "\n", encoding="utf-8"
+    )
 
     print(
         json.dumps(

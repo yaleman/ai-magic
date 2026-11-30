@@ -7,6 +7,7 @@ import argparse
 import json
 import re
 from pathlib import Path
+from typing import cast
 
 from PIL import Image, ImageFilter
 
@@ -18,7 +19,7 @@ ALGORITHM = "edge-local-chroma-spill-suppression"
 def parse_hex_color(value: str) -> tuple[int, int, int]:
     if not re.fullmatch(r"#[0-9a-fA-F]{6}", value):
         raise SystemExit(f"invalid chroma key color: {value}; expected #RRGGBB")
-    return tuple(int(value[index : index + 2], 16) for index in (1, 3, 5))
+    return (int(value[1:3], 16), int(value[3:5], 16), int(value[5:7], 16))
 
 
 def srgb_to_linear(value: float) -> float:
@@ -34,11 +35,14 @@ def linear_to_srgb(value: float) -> float:
 
 
 def edge_band(alpha: Image.Image, radius: int) -> list[bool]:
-    visible = [value > 0 for value in alpha.getdata()]
+    visible = [value > 0 for value in alpha.tobytes()]
     transparent = Image.new("L", alpha.size)
     transparent.putdata([0 if value else 255 for value in visible])
     expanded = transparent.filter(ImageFilter.MaxFilter(radius * 2 + 1))
-    return [is_visible and nearby > 0 for is_visible, nearby in zip(visible, expanded.getdata())]
+    return [
+        is_visible and nearby > 0
+        for is_visible, nearby in zip(visible, expanded.tobytes())
+    ]
 
 
 def atlas_edge_band(alpha: Image.Image, radius: int) -> list[bool]:
@@ -100,7 +104,12 @@ def suppress_boundary_spill(
 ) -> tuple[list[tuple[int, int, int, int]], list[bool]]:
     width, height = size
     colors_linear = [
-        tuple(srgb_to_linear(channel / 255) for channel in pixel[:3]) for pixel in pixels
+        (
+            srgb_to_linear(pixel[0] / 255),
+            srgb_to_linear(pixel[1] / 255),
+            srgb_to_linear(pixel[2] / 255),
+        )
+        for pixel in pixels
     ]
     similarity_threshold = 1 - min(spill_tolerance, 1)
     pending = [
@@ -115,7 +124,9 @@ def suppress_boundary_spill(
         )
         for pixel, color, is_boundary in zip(pixels, colors_linear, boundary)
     ]
-    filled = [pixel[3] > 0 and not is_pending for pixel, is_pending in zip(pixels, pending)]
+    filled = [
+        pixel[3] > 0 and not is_pending for pixel, is_pending in zip(pixels, pending)
+    ]
     output = pixels.copy()
     suppressed = [False] * len(pixels)
     cell_width = CELL_WIDTH if width % CELL_WIDTH == 0 else width
@@ -150,9 +161,12 @@ def suppress_boundary_spill(
                 for channel in range(3)
             )
             observed = colors_linear[index]
-            cleaned = tuple(
-                channel + (reference_channel - channel) * strength
-                for channel, reference_channel in zip(observed, reference)
+            cleaned = cast(
+                tuple[float, float, float],
+                tuple(
+                    channel + (reference_channel - channel) * strength
+                    for channel, reference_channel in zip(observed, reference)
+                ),
             )
             updates.append((index, cleaned))
 
@@ -162,9 +176,15 @@ def suppress_boundary_spill(
             colors_linear[index] = cleaned
             filled[index] = True
             pending[index] = False
-            output[index] = (
-                *(round(linear_to_srgb(min(1, max(0, channel))) * 255) for channel in cleaned),
-                pixels[index][3],
+            output[index] = cast(
+                tuple[int, int, int, int],
+                (
+                    *(
+                        round(linear_to_srgb(min(1, max(0, channel))) * 255)
+                        for channel in cleaned
+                    ),
+                    pixels[index][3],
+                ),
             )
             suppressed[index] = output[index] != pixels[index]
 
@@ -173,10 +193,19 @@ def suppress_boundary_spill(
             continue
         observed = colors_linear[index]
         luminance = sum(observed) / 3
-        cleaned = tuple(channel + (luminance - channel) * strength for channel in observed)
-        output[index] = (
-            *(round(linear_to_srgb(min(1, max(0, channel))) * 255) for channel in cleaned),
-            pixels[index][3],
+        cleaned = cast(
+            tuple[float, float, float],
+            tuple(channel + (luminance - channel) * strength for channel in observed),
+        )
+        output[index] = cast(
+            tuple[int, int, int, int],
+            (
+                *(
+                    round(linear_to_srgb(min(1, max(0, channel))) * 255)
+                    for channel in cleaned
+                ),
+                pixels[index][3],
+            ),
         )
         suppressed[index] = output[index] != pixels[index]
 
@@ -203,9 +232,13 @@ def decontaminate_image(
 
     rgba = image.convert("RGBA")
     width, _ = rgba.size
-    source = list(rgba.getdata())
+    source = list(cast(list[tuple[int, int, int, int]], rgba.get_flattened_data()))
     boundary = atlas_edge_band(rgba.getchannel("A"), edge_radius)
-    key_linear = tuple(srgb_to_linear(channel / 255) for channel in chroma_key)
+    key_linear = (
+        srgb_to_linear(chroma_key[0] / 255),
+        srgb_to_linear(chroma_key[1] / 255),
+        srgb_to_linear(chroma_key[2] / 255),
+    )
     output_pixels, suppressed = suppress_boundary_spill(
         source,
         size=rgba.size,
@@ -221,7 +254,8 @@ def decontaminate_image(
         for pixel, output_pixel in zip(source, output_pixels)
     ]
     decontaminated_pixels = sum(
-        is_suppressed and pixel[3] < 255 for pixel, is_suppressed in zip(source, suppressed)
+        is_suppressed and pixel[3] < 255
+        for pixel, is_suppressed in zip(source, suppressed)
     )
     spill_suppressed_pixels = sum(suppressed)
 
@@ -255,7 +289,9 @@ def decontaminate_image(
 def save_image(image: Image.Image, path: Path) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     if path.suffix.lower() == ".webp":
-        image.save(path, format="WEBP", lossless=True, quality=100, method=6, exact=True)
+        image.save(
+            path, format="WEBP", lossless=True, quality=100, method=6, exact=True
+        )
     else:
         image.save(path)
 

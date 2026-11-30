@@ -13,13 +13,14 @@ import sys
 from io import BytesIO
 from pathlib import Path
 from statistics import median
+from typing import NoReturn
 
 Color = tuple[int, int, int]
 KEY_DOMINANCE_THRESHOLD = 16.0
 ALPHA_NOISE_FLOOR = 8
 
 
-def _die(message: str, code: int = 1) -> None:
+def _die(message: str, code: int = 1) -> NoReturn:
     print(f"Error: {message}", file=sys.stderr)
     raise SystemExit(code)
 
@@ -85,7 +86,7 @@ def _channel_distance(a: Color, b: Color) -> int:
 
 
 def _clamp_channel(value: float) -> int:
-    return max(0, min(255, int(round(value))))
+    return max(0, min(255, round(value)))
 
 
 def _smoothstep(value: float) -> float:
@@ -93,7 +94,9 @@ def _smoothstep(value: float) -> float:
     return value * value * (3.0 - 2.0 * value)
 
 
-def _soft_alpha(distance: int, transparent_threshold: float, opaque_threshold: float) -> int:
+def _soft_alpha(
+    distance: int, transparent_threshold: float, opaque_threshold: float
+) -> int:
     if distance <= transparent_threshold:
         return 0
     if distance >= opaque_threshold:
@@ -130,7 +133,9 @@ def _spill_channels(key: Color) -> list[int]:
     key_max = max(key)
     if key_max < 128:
         return []
-    return [idx for idx, value in enumerate(key) if value >= key_max - 16 and value >= 128]
+    return [
+        idx for idx, value in enumerate(key) if value >= key_max - 16 and value >= 128
+    ]
 
 
 def _key_channel_dominance(rgb: Color, key: Color) -> float:
@@ -211,7 +216,7 @@ def _apply_alpha_to_image(
                 if soft_matte and key_like
                 else (0 if distance <= tolerance else 255)
             )
-            output_alpha = int(round(output_alpha * (alpha / 255.0)))
+            output_alpha = round(output_alpha * (alpha / 255.0))
             if 0 < output_alpha <= ALPHA_NOISE_FLOOR:
                 output_alpha = 0
 
@@ -313,9 +318,9 @@ def _sample_border_key(image, mode: str) -> Color:
         _die("Could not sample background key color from image border.")
 
     return (
-        int(round(median(sample[0] for sample in samples))),
-        int(round(median(sample[1] for sample in samples))),
-        int(round(median(sample[2] for sample in samples))),
+        round(median(sample[0] for sample in samples)),
+        round(median(sample[1] for sample in samples)),
+        round(median(sample[2] for sample in samples)),
     )
 
 
@@ -355,7 +360,10 @@ def _remove_chroma_key(args: argparse.Namespace) -> None:
     print(f"Transparent pixels: {transparent_after}/{total}")
     print(f"Partially transparent pixels: {partial_after}/{total}")
     if transparent == 0:
-        print("Warning: no pixels matched the key color before feathering.", file=sys.stderr)
+        print(
+            "Warning: no pixels matched the key color before feathering.",
+            file=sys.stderr,
+        )
 
 
 def _build_parser() -> argparse.ArgumentParser:
@@ -422,7 +430,9 @@ def _build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Alias for --spill-cleanup; decontaminate key-color edge spill.",
     )
-    parser.add_argument("--force", action="store_true", help="Overwrite an existing output file.")
+    parser.add_argument(
+        "--force", action="store_true", help="Overwrite an existing output file."
+    )
     return parser
 
 

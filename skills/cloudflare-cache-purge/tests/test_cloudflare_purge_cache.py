@@ -3,6 +3,7 @@ import json
 import sys
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 from urllib.error import HTTPError
 
 SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "cloudflare_purge_cache.py"
@@ -66,11 +67,10 @@ class CloudflarePurgeCacheTests(unittest.TestCase):
             ]
         )
 
-        result = cloudflare_purge_cache.purge_hostname_cache(
-            "example.com",
-            "token-abc",
-            opener=opener,
-        )
+        with patch.object(cloudflare_purge_cache, "urlopen", opener):
+            result = cloudflare_purge_cache.purge_hostname_cache(
+                "example.com", "token-abc"
+            )
 
         self.assertEqual(result.zone_id, "zone-123")
         self.assertEqual(result.zone_name, "example.com")
@@ -104,11 +104,10 @@ class CloudflarePurgeCacheTests(unittest.TestCase):
             ]
         )
 
-        result = cloudflare_purge_cache.purge_hostname_cache(
-            "plzyes.yaleman.org",
-            "token-abc",
-            opener=opener,
-        )
+        with patch.object(cloudflare_purge_cache, "urlopen", opener):
+            result = cloudflare_purge_cache.purge_hostname_cache(
+                "plzyes.yaleman.org", "token-abc"
+            )
 
         self.assertEqual(result.zone_id, "zone-789")
         self.assertEqual(result.zone_name, "yaleman.org")
@@ -128,13 +127,14 @@ class CloudflarePurgeCacheTests(unittest.TestCase):
             ]
         )
 
-        with self.assertRaisesRegex(
-            cloudflare_purge_cache.CloudflareError,
-            "No Cloudflare zone found for example.com or its parent domains",
+        with (
+            patch.object(cloudflare_purge_cache, "urlopen", opener),
+            self.assertRaisesRegex(
+                cloudflare_purge_cache.CloudflareError,
+                "No Cloudflare zone found for example.com or its parent domains",
+            ),
         ):
-            cloudflare_purge_cache.purge_hostname_cache(
-                "example.com", "token-abc", opener=opener
-            )
+            cloudflare_purge_cache.purge_hostname_cache("example.com", "token-abc")
 
     def test_reports_cloudflare_api_errors(self):
         error_body = json.dumps(
@@ -158,12 +158,13 @@ class CloudflarePurgeCacheTests(unittest.TestCase):
         )
         opener.responses[0].fp.read = lambda: error_body
 
-        with self.assertRaisesRegex(
-            cloudflare_purge_cache.CloudflareError, "Unauthorized"
+        with (
+            patch.object(cloudflare_purge_cache, "urlopen", opener),
+            self.assertRaisesRegex(
+                cloudflare_purge_cache.CloudflareError, "Unauthorized"
+            ),
         ):
-            cloudflare_purge_cache.purge_hostname_cache(
-                "example.com", "token-abc", opener=opener
-            )
+            cloudflare_purge_cache.purge_hostname_cache("example.com", "token-abc")
 
 
 if __name__ == "__main__":

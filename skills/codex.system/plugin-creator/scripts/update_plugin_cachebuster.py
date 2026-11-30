@@ -59,8 +59,10 @@ def load_manifest(manifest_path: Path) -> dict[str, object]:
         raise FileNotFoundError(f"missing manifest: {manifest_path}")
     payload = json.loads(manifest_path.read_text(encoding="utf-8"))
     if not isinstance(payload, dict):
-        raise ValueError(f"{manifest_path} must contain a JSON object.")
+        raise TypeError(f"{manifest_path} must contain a JSON object.")
     return payload
+
+
 def sanitize_cachebuster(value: str) -> str:
     sanitized = re.sub(r"[^a-z0-9-]+", "-", value.strip().lower())
     sanitized = re.sub(r"-{2,}", "-", sanitized).strip("-")

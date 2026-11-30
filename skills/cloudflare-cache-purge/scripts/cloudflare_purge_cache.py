@@ -6,7 +6,7 @@ from __future__ import annotations
 import json
 import os
 import sys
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 from urllib.error import HTTPError, URLError
@@ -26,9 +26,6 @@ class PurgeResult:
     zone_name: str
     hostname: str
     purge_id: str | None
-
-
-Opener = Callable[[Request], Any]
 
 
 def normalize_hostname(hostname: str) -> str:

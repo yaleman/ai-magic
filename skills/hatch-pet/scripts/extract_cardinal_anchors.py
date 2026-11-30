@@ -8,6 +8,7 @@ import json
 import math
 import re
 from pathlib import Path
+from typing import cast
 
 from PIL import Image
 
@@ -19,7 +20,7 @@ CELL_HEIGHT = 208
 def parse_hex_color(value: str) -> tuple[int, int, int]:
     if not re.fullmatch(r"#[0-9a-fA-F]{6}", value):
         raise SystemExit(f"invalid chroma key color: {value}; expected #RRGGBB")
-    return tuple(int(value[index : index + 2], 16) for index in (1, 3, 5))
+    return (int(value[1:3], 16), int(value[3:5], 16), int(value[5:7], 16))
 
 
 def color_distance(
@@ -38,9 +39,11 @@ def remove_chroma_background(
 ) -> Image.Image:
     rgba = image.convert("RGBA")
     pixels = rgba.load()
+    if pixels is None:
+        raise ValueError("failed to load RGBA pixels from image")
     for y in range(rgba.height):
         for x in range(rgba.width):
-            red, green, blue, _alpha = pixels[x, y]
+            red, green, blue, _alpha = cast(tuple[int, int, int, int], pixels[x, y])
             if color_distance(red, green, blue, chroma_key) <= threshold:
                 pixels[x, y] = (0, 0, 0, 0)
     return rgba
@@ -71,7 +74,9 @@ def fit_to_cell(image: Image.Image) -> Image.Image:
     if bbox is None:
         return target
     sprite = image.crop(bbox)
-    scale = min((CELL_WIDTH - 10) / sprite.width, (CELL_HEIGHT - 10) / sprite.height, 1.0)
+    scale = min(
+        (CELL_WIDTH - 10) / sprite.width, (CELL_HEIGHT - 10) / sprite.height, 1.0
+    )
     if scale != 1.0:
         sprite = sprite.resize(
             (max(1, round(sprite.width * scale)), max(1, round(sprite.height * scale))),
@@ -143,7 +148,11 @@ def main() -> None:
     json_out = Path(args.json_out).expanduser().resolve()
     json_out.parent.mkdir(parents=True, exist_ok=True)
     json_out.write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
-    print(json.dumps({key: value for key, value in result.items() if key != "anchors"}, indent=2))
+    print(
+        json.dumps(
+            {key: value for key, value in result.items() if key != "anchors"}, indent=2
+        )
+    )
     raise SystemExit(0 if result["ok"] else 1)
 
 

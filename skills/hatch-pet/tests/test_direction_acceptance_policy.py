@@ -4,6 +4,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from typing import TypedDict
 
 from PIL import Image, ImageDraw
 
@@ -11,6 +12,14 @@ SKILL_DIR = Path(__file__).resolve().parents[1]
 VALIDATE_BLIND = SKILL_DIR / "scripts" / "validate_direction_blind_verdicts.py"
 MEASURE_CONTINUITY = SKILL_DIR / "scripts" / "measure_direction_continuity.py"
 MAKE_BLIND_SHEET = SKILL_DIR / "scripts" / "make_direction_blind_qa_sheet.py"
+
+
+class BlindValidationReport(TypedDict):
+    ok: bool
+    reviewRequired: bool
+    errors: list[str]
+    warnings: list[str]
+    unconfirmed: list[str]
 
 
 class DirectionAcceptancePolicyTest(unittest.TestCase):
@@ -21,7 +30,7 @@ class DirectionAcceptancePolicyTest(unittest.TestCase):
         gate: str | None,
         verdict_a: str,
         verdict_b: str,
-    ) -> tuple[subprocess.CompletedProcess[str], dict[str, object]]:
+    ) -> tuple[subprocess.CompletedProcess[str], BlindValidationReport]:
         root = Path(temporary_directory)
         answer_key = root / "answer-key.json"
         verdicts = root / "verdicts.json"

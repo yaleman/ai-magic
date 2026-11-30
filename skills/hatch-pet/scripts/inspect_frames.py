@@ -8,6 +8,7 @@ import json
 import math
 from pathlib import Path
 from statistics import median
+from typing import TypedDict
 
 from PIL import Image
 
@@ -80,7 +81,9 @@ def chroma_adjacent_count(
 def frame_files(state_dir: Path) -> list[Path]:
     if not state_dir.is_dir():
         return []
-    return sorted(path for path in state_dir.iterdir() if path.suffix.lower() in IMAGE_SUFFIXES)
+    return sorted(
+        path for path in state_dir.iterdir() if path.suffix.lower() in IMAGE_SUFFIXES
+    )
 
 
 def load_manifest(frames_root: Path) -> dict[str, dict[str, object]]:
@@ -116,6 +119,17 @@ def load_chroma_key(frames_root: Path) -> tuple[int, int, int] | None:
     return (rgb[0], rgb[1], rgb[2])
 
 
+class StateReport(TypedDict):
+    state: str
+    expected_frames: int
+    actual_frames: int
+    extraction_method: object
+    ok: bool
+    errors: list[str]
+    warnings: list[str]
+    frames: list[dict[str, object]]
+
+
 def inspect_state(
     frames_root: Path,
     state: str,
@@ -123,7 +137,7 @@ def inspect_state(
     manifest_rows: dict[str, dict[str, object]],
     chroma_key: tuple[int, int, int] | None,
     args: argparse.Namespace,
-) -> dict[str, object]:
+) -> StateReport:
     state_dir = frames_root / state
     files = frame_files(state_dir)
     row_errors: list[str] = []
@@ -134,7 +148,9 @@ def inspect_state(
     method = manifest_row.get("method")
 
     if len(files) != expected_count:
-        row_errors.append(f"expected {expected_count} frame files for {state}, found {len(files)}")
+        row_errors.append(
+            f"expected {expected_count} frame files for {state}, found {len(files)}"
+        )
 
     if args.require_components and method and method != "components":
         if method == "stable-slots" and args.allow_stable_slots:
@@ -161,7 +177,7 @@ def inspect_state(
             chroma_key,
             args.chroma_adjacent_threshold,
         )
-        info = {
+        info: dict[str, object] = {
             "index": index,
             "file": str(frame_path),
             "width": frame.width,

@@ -9,6 +9,7 @@ import math
 import re
 from collections import defaultdict
 from pathlib import Path
+from typing import cast
 
 from PIL import Image, ImageFilter
 
@@ -39,7 +40,7 @@ EXTENDED_NEUTRAL_LOOK_FRAME = (0, 6)
 def parse_hex_color(value: str) -> tuple[int, int, int]:
     if not re.fullmatch(r"#[0-9a-fA-F]{6}", value):
         raise SystemExit(f"invalid chroma key color: {value}; expected #RRGGBB")
-    return tuple(int(value[index : index + 2], 16) for index in (1, 3, 5))  # ty: ignore[invalid-return-type]
+    return (int(value[1:3], 16), int(value[3:5], 16), int(value[5:7], 16))
 
 
 def alpha_nonzero_count(image: Image.Image) -> int:
@@ -100,7 +101,7 @@ def chroma_fringe_count(
 ) -> int:
     rgba = image.convert("RGBA")
     alpha = rgba.getchannel("A")
-    visible = [value > 0 for value in alpha.getdata()]
+    visible = [value > 0 for value in alpha.tobytes()]
     transparent = Image.new("L", alpha.size)
     transparent.putdata([255 if not value else 0 for value in visible])
     expanded = transparent.filter(ImageFilter.MaxFilter(edge_radius * 2 + 1))
@@ -113,7 +114,9 @@ def chroma_fringe_count(
             distance_threshold,
         )
         for color, alpha_value, nearby_transparency in zip(
-            rgba.getdata(), alpha.getdata(), expanded.getdata()
+            cast(list[tuple[int, int, int, int]], rgba.get_flattened_data()),
+            alpha.tobytes(),
+            expanded.tobytes(),
         )
     )
 
@@ -194,7 +197,7 @@ def main() -> None:
                 is_extended_atlas
                 and (row_index, column_index) == EXTENDED_NEUTRAL_LOOK_FRAME
             )
-            cell_info = {
+            cell_info: dict[str, object] = {
                 "state": state,
                 "row": row_index,
                 "column": column_index,
